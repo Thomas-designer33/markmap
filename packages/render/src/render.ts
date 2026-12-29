@@ -72,10 +72,15 @@ export interface MeasuredNode {
 
 /** Ids from the root to every node, both included. */
 export function nodePaths(root: MarkmapNode): Map<string, readonly string[]> {
+  return collectPaths(root);
+}
+
+function collectPaths(root: MarkmapNode, folded?: ReadonlySet<string>) {
   const paths = new Map<string, readonly string[]>();
   const visit = (node: MarkmapNode, parent: readonly string[]) => {
     const path = [...parent, node.id];
     paths.set(node.id, path);
+    if (folded?.has(node.id)) return;
     for (const child of node.children) visit(child, path);
   };
   visit(root, []);
@@ -120,7 +125,7 @@ export function measureTree(
   const theme = options.theme ?? classicTheme;
   const [top, right, bottom, left] = theme.node.padding;
   const result = new Map<string, MeasuredNode>();
-  const paths = nodePaths(root);
+  const paths = collectPaths(root, options.folded);
   for (const node of visibleNodes(root, options.folded)) {
     const path = paths.get(node.id)!;
     const depth = path.length - 1;
@@ -147,7 +152,7 @@ export function renderTree(root: MarkmapNode, options: RenderOptions): RenderRes
   const theme = options.theme ?? classicTheme;
   const tasks: Promise<unknown>[] = [];
   const measured = measureTree(root, options, (task) => tasks.push(task));
-  const paths = nodePaths(root);
+  const paths = collectPaths(root, options.folded);
   const contexts = new Map<string, NodeContext>();
   const contextOf = (item: LayoutNode): NodeContext => {
     let ctx = contexts.get(item.node.id);

@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Layout, type MarkmapNode, type Primitive, unionRects } from '@markmap/core';
 import { parse } from '@markmap/parse';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   approximateMeasurer,
+  createClassicTheme,
   layoutTree,
+  nodePaths,
   primitiveBounds,
   primitivesToSVG,
   renderTree,
@@ -75,6 +77,30 @@ describe('layoutTree', () => {
 });
 
 describe('renderTree', () => {
+  it('stops collecting theme paths at folded nodes', () => {
+    const { root } = parse('# Root\n\n- Branch\n  - Leaf\n- Sibling');
+    const [branch] = root.children;
+    const [leaf] = branch.children;
+    const readChildren = vi.fn<() => MarkmapNode[]>().mockReturnValue(leaf.children);
+    Object.defineProperty(leaf, 'children', { get: readChildren });
+
+    const measured = new Map<string, readonly string[]>();
+    const theme = createClassicTheme();
+    theme.node.measure = (size, node, ctx) => {
+      measured.set(node.id, ctx.path);
+      return size;
+    };
+    const { contexts } = renderTree(root, {
+      theme,
+      measurer: approximateMeasurer,
+      folded: new Set([branch.id]),
+    });
+    expect(readChildren).not.toHaveBeenCalled();
+    expect(measured.get(branch.id)).toEqual([root.id, branch.id]);
+    expect(contexts.get(branch.id)?.path).toEqual([root.id, branch.id]);
+    expect(nodePaths(root).get(leaf.id)).toEqual([root.id, branch.id, leaf.id]);
+  });
+
   it('draws edges under nodes with stable keys', () => {
     const { primitives, layout } = render(sample);
     const keys = primitives.map((p) => (p.kind === 'group' ? p.key : undefined));
