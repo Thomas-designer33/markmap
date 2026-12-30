@@ -72,6 +72,19 @@ describe('parse', () => {
     ]);
   });
 
+  it('numbers ordered list items from the first number, as HTML does', () => {
+    const { root } = parse('7. a\n7. b\n\n   0) c\n\n- d');
+    const numbers = new Map<string, unknown>();
+    walkTree(root, (node) => void numbers.set(toPlainText(node.content), node.data.listIndex));
+    expect(Object.fromEntries(numbers)).toEqual({ '': undefined, a: 7, b: 8, c: 0, d: undefined });
+  });
+
+  it('keeps ids stable when list items are renumbered', () => {
+    expect(idsByLabel(parse('1. a\n2. b').root).get('b')).toBe(
+      idsByLabel(parse('1. new\n2. a\n3. b').root).get('b'),
+    );
+  });
+
   it('records source ranges', () => {
     const md = '# A\n\n- item\n';
     const { root } = parse(md);
@@ -162,6 +175,21 @@ describe('markmap options and directives', () => {
     expect(a.content).toEqual([{ type: 'text', value: 'A' }]);
     expect(a.children[0].data).toEqual({ foldAll: true });
     expect(a.children[1].content).toEqual([{ type: 'text', value: 'b' }]);
+  });
+
+  it.each([
+    ['color=red', { color: 'red' }],
+    ['fold color=#2980b9', { fold: true, color: '#2980b9' }],
+    ['color="rgb(41 128 185)" foldAll', { foldAll: true, color: 'rgb(41 128 185)' }],
+    ["color='var(--brand, red)'", { color: 'var(--brand, red)' }],
+    ['color="fold"', { color: 'fold' }],
+    ['color', {}],
+    ['color=""', {}],
+    ['other="fold foldAll"', {}],
+  ])('reads `%s`', (directives, data) => {
+    const { root } = parse(`- a <!-- markmap: ${directives} -->\n- b`);
+    expect(root.children[0].data).toEqual(data);
+    expect(root.children[0].content).toEqual([{ type: 'text', value: 'a' }]);
   });
 
   it('drops raw HTML from labels but keeps the text inside', () => {

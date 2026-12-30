@@ -17,7 +17,7 @@ export interface ToTreeOptions {
  * - Footnotes become notes of the nodes that refer to them.
  * - Raw HTML, frontmatter and link definitions are dropped. A `<!-- markmap: … -->`
  *   comment in a label sets node options: `fold` folds the node, `foldAll` folds it
- *   and everything below.
+ *   and everything below, and `color=…` colors it and everything below.
  */
 export function toTree(mdast: Root, options: ToTreeOptions = {}): MarkmapNode {
   let root = createNode('root', options.title ? [{ type: 'text', value: options.title }] : []);
@@ -45,6 +45,8 @@ function createNode(type: string, label: PhrasingContent[], source?: Node): Mark
   const node: MarkmapNode = { id: '', type, content, notes: [], data: {}, children: [] };
   if (directives.has('fold')) node.data.fold = true;
   if (directives.has('foldAll')) node.data.foldAll = true;
+  const color = directives.get('color');
+  if (color) node.data.color = color;
   const start = source?.position?.start.offset;
   const end = source?.position?.end.offset;
   if (start != null && end != null) node.position = { start, end };
@@ -67,15 +69,19 @@ function addBlock(parent: MarkmapNode, block: RootContent) {
 }
 
 function addList(parent: MarkmapNode, list: List) {
-  for (const item of list.children) parent.children.push(fromListItem(item, list));
+  list.children.forEach((item, i) => parent.children.push(fromListItem(item, list, i)));
 }
 
-function fromListItem(item: ListItem, list: List): MarkmapNode {
+function fromListItem(item: ListItem, list: List, index: number): MarkmapNode {
   const [first, ...rest] = item.children;
   // `- # Title` uses the heading as the label too.
   const hasLabel = first?.type === 'paragraph' || first?.type === 'heading';
   const node = createNode('listItem', hasLabel ? first.children : [], item);
-  if (list.ordered) node.data.ordered = true;
+  if (list.ordered) {
+    node.data.ordered = true;
+    // Only the first number in the source counts, as in HTML.
+    node.data.listIndex = (list.start ?? 1) + index;
+  }
   if (item.checked != null) node.data.checked = item.checked;
   for (const block of hasLabel ? rest : item.children) addBlock(node, block);
   return node;
@@ -109,17 +115,29 @@ function stripPositions<T>(value: T): T {
 
 const DIRECTIVE = /^<!--\s*markmap:\s*([\s\S]*?)\s*-->$/;
 
+/** `name`, `name=value`, `name="a value"` or `name='a value'`, as in HTML attributes. */
+const ATTRIBUTE = /([^\s=]+)(?:=(?:"([^"]*)"|'([^']*)'|(\S+)))?/g;
+
+/** Read the directives in a comment. Those without a value map to an empty string. */
+function readDirectives(text: string): [name: string, value: string][] {
+  return [...text.matchAll(ATTRIBUTE)].map(([, name, double, single, bare]) => [
+    name,
+    (double ?? single ?? bare ?? '').trim(),
+  ]);
+}
+
 /** Drop raw HTML from a label, collecting `<!-- markmap: … -->` directives on the way. */
 function readLabel(label: PhrasingContent[]): {
   content: PhrasingContent[];
-  directives: Set<string>;
+  directives: Map<string, string>;
 } {
-  const directives = new Set<string>();
+  const directives = new Map<string, string>();
   const clean = (nodes: PhrasingContent[]): PhrasingContent[] =>
     nodes.flatMap((node): PhrasingContent[] => {
       if (node.type === 'html') {
         const match = node.value.trim().match(DIRECTIVE);
-        for (const word of match?.[1].split(/\s+/) ?? []) if (word) directives.add(word);
+        if (match)
+          for (const [name, value] of readDirectives(match[1])) directives.set(name, value);
         return [];
       }
       if ('children' in node)

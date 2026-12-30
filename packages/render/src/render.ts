@@ -7,6 +7,7 @@ import {
   type LayoutNode,
   type LayoutResult,
   expandRect,
+  isSafeCSSValue,
   type Matrix,
   multiply,
   type Point,
@@ -87,6 +88,23 @@ function collectPaths(root: MarkmapNode, folded?: ReadonlySet<string>) {
   return paths;
 }
 
+/**
+ * Colors set on nodes with `data.color`, passed down to descendants that set none.
+ * Unsafe values are ignored, as if they were not set.
+ */
+function nodeColors(root: MarkmapNode, folded?: ReadonlySet<string>): Map<string, string> {
+  const colors = new Map<string, string>();
+  const visit = (node: MarkmapNode, inherited?: string) => {
+    const own = node.data.color;
+    const color = typeof own === 'string' && isSafeCSSValue(own) ? own : inherited;
+    if (color) colors.set(node.id, color);
+    if (folded?.has(node.id)) return;
+    for (const child of node.children) visit(child, color);
+  };
+  visit(root);
+  return colors;
+}
+
 /** Lay out a node's label. Alignment does not change the size. */
 function labelLayout(
   node: MarkmapNode,
@@ -126,6 +144,7 @@ export function measureTree(
   const [top, right, bottom, left] = theme.node.padding;
   const result = new Map<string, MeasuredNode>();
   const paths = collectPaths(root, options.folded);
+  const colors = nodeColors(root, options.folded);
   for (const node of visibleNodes(root, options.folded)) {
     const path = paths.get(node.id)!;
     const depth = path.length - 1;
@@ -133,6 +152,7 @@ export function measureTree(
     const ctx: MeasureContext = {
       depth,
       path,
+      color: colors.get(node.id),
       hasChildren: node.children.length > 0,
       folded: !!options.folded?.has(node.id),
     };
@@ -152,7 +172,19 @@ export function renderTree(root: MarkmapNode, options: RenderOptions): RenderRes
   const theme = options.theme ?? classicTheme;
   const tasks: Promise<unknown>[] = [];
   const measured = measureTree(root, options, (task) => tasks.push(task));
-  const paths = collectPaths(root, options.folded);
+  const sizes = new Map<string, Size>();
+  let folded = options.folded;
+  let paths = collectPaths(root, folded);
+  for (const [id, { box }] of measured) {
+    sizes.set(id, box);
+    // A measure hook can fold a branch that a custom layout still places.
+    // Keep the original pre-layout paths and colors for every measured node.
+    if (options.layout && folded?.size && !paths.has(id)) {
+      folded = undefined;
+      paths = nodePaths(root);
+    }
+  }
+  const colors = nodeColors(root, folded);
   const contexts = new Map<string, NodeContext>();
   const contextOf = (item: LayoutNode): NodeContext => {
     let ctx = contexts.get(item.node.id);
@@ -160,6 +192,7 @@ export function renderTree(root: MarkmapNode, options: RenderOptions): RenderRes
       ctx = {
         depth: item.depth,
         path: paths.get(item.node.id)!,
+        color: colors.get(item.node.id),
         hasChildren: item.node.children.length > 0,
         folded: item.folded,
         direction: item.direction,
@@ -170,7 +203,7 @@ export function renderTree(root: MarkmapNode, options: RenderOptions): RenderRes
   };
   const rtl = options.direction === 'rtl';
   const placed = (options.layout ?? treeLayout).layout(root, {
-    sizes: new Map([...measured].map(([id, { box }]) => [id, box])),
+    sizes,
     folded: options.folded,
     levelGap: options.levelGap,
     siblingGap: options.siblingGap,

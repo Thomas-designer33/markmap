@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Layout, type MarkmapNode, type Primitive, unionRects } from '@markmap/core';
+import {
+  type Layout,
+  type MarkmapNode,
+  type MeasureContext,
+  type Primitive,
+  unionRects,
+} from '@markmap/core';
 import { parse } from '@markmap/parse';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -77,17 +83,18 @@ describe('layoutTree', () => {
 });
 
 describe('renderTree', () => {
-  it('stops collecting theme paths at folded nodes', () => {
+  it('stops collecting theme paths and colors at folded nodes', () => {
     const { root } = parse('# Root\n\n- Branch\n  - Leaf\n- Sibling');
     const [branch] = root.children;
+    branch.data.color = 'red';
     const [leaf] = branch.children;
     const readChildren = vi.fn<() => MarkmapNode[]>().mockReturnValue(leaf.children);
     Object.defineProperty(leaf, 'children', { get: readChildren });
 
-    const measured = new Map<string, readonly string[]>();
+    const measured = new Map<string, MeasureContext>();
     const theme = createClassicTheme();
     theme.node.measure = (size, node, ctx) => {
-      measured.set(node.id, ctx.path);
+      measured.set(node.id, ctx);
       return size;
     };
     const { contexts } = renderTree(root, {
@@ -96,9 +103,44 @@ describe('renderTree', () => {
       folded: new Set([branch.id]),
     });
     expect(readChildren).not.toHaveBeenCalled();
-    expect(measured.get(branch.id)).toEqual([root.id, branch.id]);
-    expect(contexts.get(branch.id)?.path).toEqual([root.id, branch.id]);
+    const expected = { path: [root.id, branch.id], color: 'red' };
+    expect(measured.get(branch.id)).toMatchObject(expected);
+    expect(contexts.get(branch.id)).toMatchObject(expected);
     expect(nodePaths(root).get(leaf.id)).toEqual([root.id, branch.id, leaf.id]);
+
+    const expanded = renderTree(root, { theme, measurer: approximateMeasurer });
+    expect(expanded.contexts.get(leaf.id)?.color).toBe('red');
+  });
+
+  it('keeps paths and colors for measured nodes a layout reopens', () => {
+    const { root } = parse('# Root\n\n- Branch\n  - Leaf');
+    const [branch] = root.children;
+    const [leaf] = branch.children;
+    branch.data.color = 'red';
+    const folded = new Set<string>();
+    const theme = createClassicTheme();
+    theme.node.measure = (size, node) => {
+      if (node === leaf) folded.add(branch.id);
+      return size;
+    };
+
+    const { contexts } = renderTree(root, {
+      theme,
+      measurer: approximateMeasurer,
+      folded,
+      layout: {
+        name: 'reopen',
+        layout(tree, options) {
+          folded.clear();
+          branch.data.color = 'blue';
+          return layoutTree(tree, options);
+        },
+      },
+    });
+    expect(contexts.get(leaf.id)).toMatchObject({
+      path: [root.id, branch.id, leaf.id],
+      color: 'red',
+    });
   });
 
   it('draws edges under nodes with stable keys', () => {
