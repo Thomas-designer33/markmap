@@ -149,4 +149,25 @@ describe('autoloader', () => {
     block.remove();
     expect(await showing).toEqual([]);
   });
+
+  it('shows a previously removed block when it is reinserted', async () => {
+    const { renderAll } = await load('<div class="markmap"># A\n## B</div>');
+    const block = document.querySelector('.markmap')!;
+    const showing = renderAll();
+    const alsoShowing = renderAll();
+    expect(block.hasAttribute('data-markmap-pending')).toBe(true);
+    block.remove();
+    expect(await Promise.all([showing, alsoShowing])).toEqual([[], []]);
+    expect(block.hasAttribute('data-markmap-pending')).toBe(false);
+    document.body.append(block);
+    const [reinserted, alsoReinserted] = await Promise.all([renderAll(), renderAll()]);
+    expect(reinserted).toHaveLength(1);
+    expect(alsoReinserted).toEqual(reinserted);
+    expect(views()).toEqual(reinserted);
+    const [view] = reinserted;
+    expect(view?.mm?.result?.layout.nodes).toHaveLength(2);
+    expect(view?.hasAttribute('data-markmap-pending')).toBe(false);
+    expect(block.isConnected).toBe(false);
+    expect(await renderAll()).toEqual([]);
+  });
 });

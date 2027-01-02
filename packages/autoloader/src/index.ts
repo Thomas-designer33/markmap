@@ -38,9 +38,13 @@ function show(block: Element) {
   let result = shown.get(block);
   if (!result) {
     observer?.unobserve(block);
-    result = import('./mount').then(async ({ mount }) =>
-      block.isConnected ? mount(block, config) : undefined,
-    );
+    result = import('./mount').then(({ mount }) => {
+      if (block.isConnected) return mount(block, config);
+      // A later renderAll() can find the block again if it is reinserted.
+      shown.delete(block);
+      block.removeAttribute(PENDING);
+      return undefined;
+    });
     shown.set(block, result);
   }
   return result;
